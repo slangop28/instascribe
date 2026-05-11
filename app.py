@@ -14,6 +14,7 @@ from diarizer import diarize, unload as unload_diarizer
 from exporter import save_all, to_txt, to_srt
 
 MODEL_CHOICES = ["large-v3", "large-v2", "medium", "small", "base", "tiny"]
+BROWSER_CHOICES = ["chrome", "edge", "firefox", "none"]
 DEFAULT_HF_TOKEN = os.environ.get("HF_TOKEN", "")
 
 
@@ -32,15 +33,16 @@ def process_single(
     do_diarize: bool,
     hf_token: str,
     max_speakers: int,
+    browser_name: str,
     progress: gr.Progress = gr.Progress(track_tqdm=True),
 ) -> tuple[str, str, str, str | None, str | None, str | None]:
     if not url or not url.strip():
-        return "ERROR: No URL provided.", "", None, None, None
+        return "ERROR: No URL provided.", "", "", None, None, None
 
     job_id: str | None = None
     try:
         progress(0.05, desc="Downloading reel…")
-        meta = download_audio(url)
+        meta = download_audio(url, browser_name=browser_name)
         job_id = meta["job_id"]
 
         progress(0.30, desc=f"Transcribing with {model_name}…")
@@ -101,6 +103,7 @@ def process_batch(
     do_diarize: bool,
     hf_token: str,
     max_speakers: int,
+    browser_name: str,
     progress: gr.Progress = gr.Progress(track_tqdm=True),
 ) -> tuple[str, str]:
     urls = [u.strip() for u in (urls_text or "").splitlines() if u.strip()]
@@ -113,7 +116,7 @@ def process_batch(
     for i, url in enumerate(urls, 1):
         progress((i - 1) / n, desc=f"[{i}/{n}] {url[:60]}")
         status, txt, _srt, *_ = process_single(
-            url, model_name, language, do_diarize, hf_token, max_speakers
+            url, model_name, language, do_diarize, hf_token, max_speakers, browser_name
         )
         log_lines.append(f"[{i}/{n}] {status}")
         combined.append(f"\n=== {url} ===\n{txt}\n")
@@ -138,6 +141,12 @@ with gr.Blocks(title="InstaScribe") as app:
         with gr.Row():
             diar_cb = gr.Checkbox(value=True, label="Speaker diarization")
             max_spk_num = gr.Number(value=4, label="Max speakers", precision=0)
+            browser_dd = gr.Dropdown(
+                BROWSER_CHOICES,
+                value="chrome",
+                label="Browser for cookies",
+                info="yt-dlp reads Instagram login from this browser",
+            )
         hf_tok_tb = gr.Textbox(
             value=DEFAULT_HF_TOKEN,
             label="HuggingFace token (required for diarization)",
@@ -160,7 +169,7 @@ with gr.Blocks(title="InstaScribe") as app:
 
             go_btn.click(
                 process_single,
-                inputs=[url_tb, model_dd, lang_tb, diar_cb, hf_tok_tb, max_spk_num],
+                inputs=[url_tb, model_dd, lang_tb, diar_cb, hf_tok_tb, max_spk_num, browser_dd],
                 outputs=[status_md, txt_out, srt_out, txt_file, srt_file, json_file],
             )
 
@@ -171,7 +180,7 @@ with gr.Blocks(title="InstaScribe") as app:
             batch_out = gr.Textbox(label="Combined transcripts", lines=16)
             batch_btn.click(
                 process_batch,
-                inputs=[urls_tb, model_dd, lang_tb, diar_cb, hf_tok_tb, max_spk_num],
+                inputs=[urls_tb, model_dd, lang_tb, diar_cb, hf_tok_tb, max_spk_num, browser_dd],
                 outputs=[batch_log, batch_out],
             )
 

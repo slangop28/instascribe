@@ -1,6 +1,7 @@
 """Instagram Reel → 16kHz mono WAV via yt-dlp + ffmpeg."""
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +16,8 @@ DOWNLOADS = ROOT / "downloads"
 TEMP = ROOT / "temp"
 DOWNLOADS.mkdir(exist_ok=True)
 TEMP.mkdir(exist_ok=True)
+
+DEFAULT_COOKIES_FILE = ROOT / "cookies.txt"
 
 _URL_RE = re.compile(
     r"^https?://(www\.)?instagram\.com/(reel|reels|p|tv)/[A-Za-z0-9_\-]+/?",
@@ -33,7 +36,50 @@ def validate_url(url: str) -> bool:
     return bool(_URL_RE.match(url.strip()))
 
 
-def download_audio(url: str) -> DownloadResult:
+def _build_base_opts(out_template: str) -> dict:
+    return {
+        "outtmpl": out_template,
+        "format": "bestaudio/best",
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "extractor_args": {"instagram": {"comment_count": ["0"]}},
+    }
+
+
+def _build_strategies(
+    browser_name: str | None,
+    cookies_path: str | None,
+) -> list[tuple[str, dict]]:
+    """Ordered list of (label, extra_opts) auth strategies to try."""
+    strategies: list[tuple[str, dict]] = []
+
+    if cookies_path and os.path.exists(cookies_path):
+        strategies.append((f"cookies file {cookies_path}", {"cookiefile": cookies_path}))
+    elif DEFAULT_COOKIES_FILE.exists():
+        strategies.append(
+            (f"cookies file {DEFAULT_COOKIES_FILE}", {"cookiefile": str(DEFAULT_COOKIES_FILE)})
+        )
+
+    preferred = (browser_name or "").strip().lower()
+    fallback_order = ["chrome", "edge", "firefox"]
+    if preferred and preferred != "none":
+        ordered = [preferred] + [b for b in fallback_order if b != preferred]
+    else:
+        ordered = []
+
+    for b in ordered:
+        strategies.append((f"cookies-from-browser {b}", {"cookiesfrombrowser": (b,)}))
+
+    strategies.append(("no auth", {}))
+    return strategies
+
+
+def download_audio(
+    url: str,
+    browser_name: str = "chrome",
+    cookies_path: str | None = None,
+) -> DownloadResult:
     url = url.strip()
     if not validate_url(url):
         raise ValueError(
@@ -45,17 +91,38 @@ def download_audio(url: str) -> DownloadResult:
     job_dir.mkdir(parents=True, exist_ok=True)
 
     raw_template = str(job_dir / "raw.%(ext)s")
-    ydl_opts = {
-        "outtmpl": raw_template,
-        "format": "bestaudio/best",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "extractor_args": {"instagram": {"comment_count": ["0"]}},
-    }
+    strategies = _build_strategies(browser_name, cookies_path)
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
+    info: dict | None = None
+    errors: list[str] = []
+
+    for label, extra in strategies:
+        ydl_opts = {**_build_base_opts(raw_template), **extra}
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+            print(f"[downloader] auth strategy succeeded: {label}", flush=True)
+            break
+        except Exception as e:
+            msg = f"{label} → {type(e).__name__}: {str(e).splitlines()[0][:200]}"
+            errors.append(msg)
+            for f in job_dir.glob("raw.*"):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+
+    if info is None:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        raise RuntimeError(
+            "All download strategies failed. Instagram requires authentication for this reel.\n"
+            "Fixes (try in order):\n"
+            "  1. Make sure you are logged in to Instagram in your browser, then re-run.\n"
+            "  2. If you use Chrome, fully close it so yt-dlp can read the cookie DB.\n"
+            "  3. Or export cookies to C:\\instascribe\\cookies.txt using the 'Get cookies.txt LOCALLY' "
+            "browser extension while on instagram.com.\n\n"
+            "Attempts:\n  - " + "\n  - ".join(errors)
+        )
 
     raw_files = list(job_dir.glob("raw.*"))
     if not raw_files:
@@ -105,7 +172,8 @@ def cleanup(job_id: str) -> None:
 if __name__ == "__main__":
     import sys
     if len(sys.argv) < 2:
-        print("Usage: python downloader.py <instagram_url>")
+        print("Usage: python downloader.py <instagram_url> [browser_name]")
         sys.exit(1)
-    out = download_audio(sys.argv[1])
+    browser = sys.argv[2] if len(sys.argv) > 2 else "chrome"
+    out = download_audio(sys.argv[1], browser_name=browser)
     print(out)
