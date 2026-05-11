@@ -84,6 +84,7 @@ def process_single(
 
     except Exception as e:
         tb = traceback.format_exc()
+        print(f"[process_single] FAILED: {type(e).__name__}: {e}\n{tb}", flush=True)
         return f"ERROR: {e}\n\n{tb}", "", "", None, None, None  # type: ignore[return-value]
     finally:
         if job_id:
