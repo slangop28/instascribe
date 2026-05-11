@@ -37,25 +37,47 @@ def _get_pipeline(hf_token: str, model_name: str) -> Any:
     return _DIAR_PIPELINE[key]
 
 
+class DiarizationSkipped(Warning):
+    """Raised internally to signal diarization was skipped, with a reason."""
+
+
 def diarize(
     transcribe_result: dict[str, Any],
     hf_token: str,
     min_speakers: int | None = None,
     max_speakers: int | None = None,
     model_name: str = DEFAULT_MODEL,
-) -> dict[str, Any]:
+    strict: bool = False,
+) -> tuple[dict[str, Any], str | None]:
+    """Run speaker diarization. Returns (result, warning_or_None).
+
+    On missing/invalid token or any pipeline-load failure, returns the
+    transcribe_result unchanged plus a human-readable warning string,
+    unless strict=True (then re-raises).
+    """
     if not hf_token:
-        raise ValueError(
-            "HuggingFace token required for diarization. "
-            f"Get one at https://huggingface.co/settings/tokens, then accept the license at "
-            f"https://huggingface.co/{model_name}"
+        msg = (
+            "Diarization skipped: no HuggingFace token. Get one at "
+            "https://huggingface.co/settings/tokens, accept the license at "
+            f"https://huggingface.co/{model_name}, then paste it in Settings."
         )
+        if strict:
+            raise ValueError(msg)
+        return transcribe_result, msg
 
     audio = transcribe_result.get("audio")
     if audio is None:
-        raise ValueError("transcribe_result missing 'audio' field — re-run transcribe()")
+        msg = "Diarization skipped: transcribe_result missing 'audio'."
+        if strict:
+            raise ValueError(msg)
+        return transcribe_result, msg
 
-    pipeline = _get_pipeline(hf_token, model_name)
+    try:
+        pipeline = _get_pipeline(hf_token, model_name)
+    except Exception as e:
+        if strict:
+            raise
+        return transcribe_result, f"Diarization skipped: {e}"
 
     diar_kwargs: dict[str, Any] = {}
     if min_speakers is not None:
@@ -63,8 +85,13 @@ def diarize(
     if max_speakers is not None:
         diar_kwargs["max_speakers"] = max_speakers
 
-    diarize_segments = pipeline(audio, **diar_kwargs)
-    result = whisperx.assign_word_speakers(diarize_segments, transcribe_result)
+    try:
+        diarize_segments = pipeline(audio, **diar_kwargs)
+        result = whisperx.assign_word_speakers(diarize_segments, transcribe_result)
+    except Exception as e:
+        if strict:
+            raise
+        return transcribe_result, f"Diarization skipped at runtime: {e}"
 
     for seg in result.get("segments", []):
         if not seg.get("speaker"):
@@ -72,7 +99,7 @@ def diarize(
             speakers = [w.get("speaker") for w in words if w.get("speaker")]
             seg["speaker"] = speakers[0] if speakers else "SPEAKER_00"
 
-    return result
+    return result, None
 
 
 def unload() -> None:
