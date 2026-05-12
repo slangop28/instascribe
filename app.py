@@ -6,9 +6,11 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
-
-load_dotenv(Path(__file__).parent / ".env", override=False)
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).parent / ".env", override=True)
+except ImportError:
+    pass
 
 import gradio as gr
 import torch
@@ -218,6 +220,7 @@ with gr.Blocks(title="InstaScribe") as app:
 
 
 if __name__ == "__main__":
+    print(f"[STARTUP] HF token loaded: {bool(DEFAULT_HF_TOKEN)} ({len(DEFAULT_HF_TOKEN)} chars)", flush=True)
     app.queue().launch(
         server_name="127.0.0.1",
         server_port=7860,
