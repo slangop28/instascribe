@@ -23,7 +23,7 @@ def _get_pipeline(hf_token: str, model_name: str) -> Any:
             )
         except Exception as e:
             msg = str(e)
-            if "401" in msg or "Gated" in msg or "restricted" in msg.lower():
+            if "401" in msg or "403" in msg or "Gated" in msg or "Forbidden" in msg or "restricted" in msg.lower():
                 raise RuntimeError(
                     f"HuggingFace access denied for '{model_name}'. To fix:\n"
                     f"  1. Verify your HF token at https://huggingface.co/settings/tokens "
@@ -31,6 +31,8 @@ def _get_pipeline(hf_token: str, model_name: str) -> Any:
                     f"  2. Accept the license at https://huggingface.co/{model_name}\n"
                     f"  3. Also accept https://huggingface.co/pyannote/segmentation-3.0 "
                     f"(used internally).\n"
+                    f"  4. Also accept https://huggingface.co/pyannote/speaker-diarization-community-1 "
+                    f"(pyannote-audio 4.x pulls a PLDA component from here).\n"
                     f"Original error: {msg[:200]}"
                 ) from e
             raise
